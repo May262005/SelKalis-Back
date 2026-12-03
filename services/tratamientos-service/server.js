@@ -534,16 +534,6 @@ app.put('/medicamentos/:id', verifyToken, async (req, res) => {
       });
     }
 
-    const updateData = {
-      nombre,
-      concentracion: concentracion || null,
-      dosis: dosis || null,
-      frecuencia,
-      hora_inicio: hora_inicio,
-      duracion_dias: duracion_dias,
-      instrucciones: instrucciones || null
-    };
-
     const timezone = obtenerTimezone(req);
     const { fecha: hoyStr } = obtenerAhoraEnZona(timezone);
 
@@ -562,13 +552,26 @@ app.put('/medicamentos/:id', verifyToken, async (req, res) => {
       });
     }
 
-    const frecuenciaCambio = medActual.frecuencia !== frecuencia;
-    const duracionCambio = medActual.duracion_dias !== duracion_dias;
+    const frecuenciaFinal = frecuencia ?? medActual.frecuencia;
+    const horaInicioFinal = hora_inicio ?? medActual.hora_inicio;
+    const duracionFinal = duracion_dias ?? medActual.duracion_dias;
+    const updateData = {
+      nombre,
+      concentracion: concentracion || null,
+      dosis: dosis || null,
+      frecuencia: frecuenciaFinal,
+      hora_inicio: horaInicioFinal,
+      duracion_dias: duracionFinal,
+      instrucciones: instrucciones || null
+    };
+
+    const frecuenciaCambio = medActual.frecuencia !== frecuenciaFinal;
+    const duracionCambio = medActual.duracion_dias !== duracionFinal;
 
     let tomasFinal = medActual.tomas || [];
 
     if (frecuenciaCambio || duracionCambio) {
-      let duracionRestante = duracion_dias || medActual.duracion_dias;
+      let duracionRestante = duracionFinal;
       const { data: tratamientoActual } = await supabase
         .from('tratamientos')
         .select('fecha_fin')
@@ -581,8 +584,8 @@ app.put('/medicamentos/:id', verifyToken, async (req, res) => {
         medActual.tomas,
         hoyStr,
         duracionRestante,
-        frecuencia,
-        hora_inicio || medActual.hora_inicio
+        frecuenciaFinal,
+        horaInicioFinal
       );
     }
 
@@ -593,8 +596,8 @@ app.put('/medicamentos/:id', verifyToken, async (req, res) => {
         tipo: 'actualizar_datos',
         razon: 'Actualización de datos del medicamento',
         frecuenciaAnterior: frecuenciaCambio ? medActual.frecuencia : null,
-        frecuenciaNueva: frecuenciaCambio ? frecuencia : null,
-        nuevaDuracion: duracionCambio ? duracion_dias : null
+        frecuenciaNueva: frecuenciaCambio ? frecuenciaFinal : null,
+        nuevaDuracion: duracionCambio ? duracionFinal : null
       });
     }
 
@@ -784,8 +787,6 @@ app.patch('/medicamentos/:id/cambiar-frecuencia', verifyToken, async (req, res) 
       .single();
 
     if (error) throw error;
-
-    await recalcularFechaFinTratamiento(medicamento.tratamiento_id, supabase);
 
     res.json({ success: true, data });
   } catch (error) {
