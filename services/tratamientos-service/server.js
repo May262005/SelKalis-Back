@@ -181,6 +181,41 @@ function generarTomas(fechaInicio, duracionDias, frecuencia, horaInicio) {
   return tomas;
 }
 
+function reemplazarTomasDesdeHoy(tomasActuales, hoyStr, duracionDias, frecuencia, horaInicio) {
+  const actuales = Array.isArray(tomasActuales) ? tomasActuales : [];
+  const preservadas = actuales.filter(toma =>
+    toma.fecha < hoyStr ||
+    (toma.fecha === hoyStr && toma.completado === true)
+  );
+
+  const nuevas = generarTomas(hoyStr, duracionDias, frecuencia, horaInicio);
+  const tomasFinal = [...preservadas];
+
+  for (const toma of nuevas) {
+    const yaExiste = tomasFinal.some(t =>
+      t.fecha === toma.fecha && t.hora === toma.hora
+    );
+    if (!yaExiste) {
+      tomasFinal.push(toma);
+    }
+  }
+
+  return tomasFinal.sort((a, b) =>
+    `${a.fecha}T${a.hora}`.localeCompare(`${b.fecha}T${b.hora}`)
+  );
+}
+
+function calcularDuracionRestante(hoyStr, fechaFin, duracionOriginal) {
+  if (!fechaFin) return duracionOriginal;
+  const hoy = new Date(hoyStr + 'T00:00:00');
+  const fin = new Date(fechaFin + 'T00:00:00');
+  if (Number.isNaN(hoy.getTime()) || Number.isNaN(fin.getTime()) || fin < hoy) {
+    return duracionOriginal;
+  }
+  const dias = Math.floor((fin.getTime() - hoy.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+  return Math.max(1, dias);
+}
+
 async function recalcularFechaFinTratamiento(tratamientoId, supabaseClient) {
   const { data: medicamentos, error } = await supabaseClient
     .from('medicamentos')
@@ -533,23 +568,22 @@ app.put('/medicamentos/:id', verifyToken, async (req, res) => {
     let tomasFinal = medActual.tomas || [];
 
     if (frecuenciaCambio || duracionCambio) {
-      const tomasPasadas = tomasFinal.filter((t) => t.fecha < hoyStr);
-      const completadasHoy = tomasFinal.filter((t) => t.fecha === hoyStr && t.completado === true);
-
-      const nuevasTomas = generarTomas(
+      let duracionRestante = duracion_dias || medActual.duracion_dias;
+      const { data: tratamientoActual } = await supabase
+        .from('tratamientos')
+        .select('fecha_fin')
+        .eq('id', medActual.tratamiento_id)
+        .maybeSingle();
+      duracionRestante = duracionCambio
+        ? duracionRestante
+        : calcularDuracionRestante(hoyStr, tratamientoActual?.fecha_fin, duracionRestante);
+      tomasFinal = reemplazarTomasDesdeHoy(
+        medActual.tomas,
         hoyStr,
-        duracion_dias || medActual.duracion_dias,
+        duracionRestante,
         frecuencia,
         hora_inicio || medActual.hora_inicio
       );
-
-      tomasFinal = [...tomasPasadas, ...completadasHoy];
-      for (const toma of nuevasTomas) {
-        const existe = tomasFinal.some((t) => t.fecha === toma.fecha && t.hora === toma.hora);
-        if (!existe) {
-          tomasFinal.push(toma);
-        }
-      }
     }
 
     let historial = medActual.historial_ajustes || [];
@@ -708,23 +742,25 @@ app.patch('/medicamentos/:id/cambiar-frecuencia', verifyToken, async (req, res) 
       });
     }
 
-    const tomasPasadas = (medicamento.tomas || []).filter(t => t.fecha < hoyStr);
-    const completadasHoy = (medicamento.tomas || []).filter(t => t.fecha === hoyStr && t.completado === true);
-
-    const nuevasTomas = generarTomas(
+    let duracionRestante = medicamento.duracion_dias;
+    const { data: tratamientoActual } = await supabase
+      .from('tratamientos')
+      .select('fecha_fin')
+      .eq('id', medicamento.tratamiento_id)
+      .maybeSingle();
+    duracionRestante = calcularDuracionRestante(
       hoyStr,
-      medicamento.duracion_dias,
+      tratamientoActual?.fecha_fin,
+      duracionRestante
+    );
+
+    const tomasFinal = reemplazarTomasDesdeHoy(
+      medicamento.tomas,
+      hoyStr,
+      duracionRestante,
       nuevaFrecuencia,
       medicamento.hora_inicio
     );
-
-    const tomasFinal = [...tomasPasadas, ...completadasHoy];
-    for (const toma of nuevasTomas) {
-      const existe = tomasFinal.some(t => t.fecha === toma.fecha && t.hora === toma.hora);
-      if (!existe) {
-        tomasFinal.push(toma);
-      }
-    }
 
     const historial = medicamento.historial_ajustes || [];
     historial.push({
