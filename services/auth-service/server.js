@@ -1126,7 +1126,7 @@ app.delete('/usuarios/:id/dispositivo', verificarToken, async (req, res) => {
 app.patch('/usuarios/:id/biometria', verificarToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { enabled } = req.body;
+    const { enabled, credential_id } = req.body;
 
     if (req.usuario_id !== id) {
       return res.status(403).json({ error: 'Acceso denegado' });
@@ -1140,11 +1140,30 @@ app.patch('/usuarios/:id/biometria', verificarToken, async (req, res) => {
 
     const now = new Date().toISOString();
 
+    if (!enabled && typeof credential_id === 'string' && credential_id) {
+      const { error: deleteError } = await supabase
+        .from('webauthn_credentials')
+        .delete()
+        .eq('usuario_id', id)
+        .eq('credential_id', credential_id);
+      if (deleteError) throw deleteError;
+    }
+
+    let habilitada = enabled;
+    if (!enabled) {
+      const { count, error: countError } = await supabase
+        .from('webauthn_credentials')
+        .select('id', { count: 'exact', head: true })
+        .eq('usuario_id', id);
+      if (countError) throw countError;
+      habilitada = (count || 0) > 0;
+    }
+
     const { data: user, error } = await supabase
       .from('usuarios')
       .update({
-        biometric_enabled: enabled,
-        biometric_enabled_at: enabled ? now : null,
+        biometric_enabled: habilitada,
+        biometric_enabled_at: habilitada ? now : null,
         updated_at: now
       })
       .eq('id', id)
